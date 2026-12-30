@@ -18,33 +18,8 @@
     dragEnabled = !!on;
     if (dragEnabled) (document.head || document.documentElement).appendChild(dragStyle);
     else dragStyle.remove();
-    updateDragButton();
     chrome.storage?.local?.set({ yttDragEnabled: dragEnabled });
   }
-  // Small floating toggle so a broken site can be fixed from that page itself.
-  let dragBtn = null;
-  function updateDragButton() {
-    if (dragBtn) dragBtn.textContent = '드래그: ' + (dragEnabled ? '켜짐' : '꺼짐');
-  }
-  function makeDragButton() {
-    if (dragBtn || !document.body) return;
-    dragBtn = document.createElement('button');
-    dragBtn.id = 'ytt-drag-toggle';
-    dragBtn.title = '드래그(텍스트 선택) 허용 켜기/끄기';
-    Object.assign(dragBtn.style, {
-      position: 'fixed', left: '10px', bottom: '10px', zIndex: '2147483646',
-      padding: '6px 10px', fontSize: '12px', borderRadius: '16px',
-      border: '1px solid rgba(255,255,255,.35)', background: 'rgba(30,30,30,.72)',
-      color: '#fff', cursor: 'pointer', opacity: '.55',
-    });
-    dragBtn.addEventListener('mouseenter', () => { dragBtn.style.opacity = '1'; });
-    dragBtn.addEventListener('mouseleave', () => { dragBtn.style.opacity = '.55'; });
-    dragBtn.addEventListener('click', (e) => { e.stopPropagation(); setDragEnabled(!dragEnabled); });
-    document.body.appendChild(dragBtn);
-    updateDragButton();
-  }
-  if (document.body) makeDragButton();
-  else document.addEventListener('DOMContentLoaded', makeDragButton);
   function allowNativeDrag(e) {
     if (dragEnabled) e.stopImmediatePropagation();
   }
