@@ -1,0 +1,402 @@
+// Isolated-world content script: player-controls buttons + popups.
+// Talks to main.js via postMessage for quality changes.
+(function () {
+  if (window.__ytExtContent) return;
+  window.__ytExtContent = true;
+
+  // ---- force-enable text/image dragging on sites that disable it ----
+  // Sites usually block dragging with `user-select: none` CSS or by
+  // preventDefault()ing selectstart/dragstart. A capture-phase listener on
+  // window runs before page handlers (document/body) and before inline
+  // ondragstart attributes, so stopImmediatePropagation() lets the native
+  // drag/selection proceed. `!important` CSS beats inline user-select:none.
+  let dragEnabled = true;
+  const dragStyle = document.createElement('style');
+  dragStyle.id = 'ytt-drag';
+  dragStyle.textContent = '* { -webkit-user-select: text !important; user-select: text !important; -webkit-touch-callout: default !important; } img { -webkit-user-drag: auto !important; }';
+  function setDragEnabled(on) {
+    dragEnabled = !!on;
+    if (dragEnabled) (document.head || document.documentElement).appendChild(dragStyle);
+    else dragStyle.remove();
+    updateDragButton();
+    chrome.storage?.local?.set({ yttDragEnabled: dragEnabled });
+  }
+  // Small floating toggle so a broken site can be fixed from that page itself.
+  let dragBtn = null;
+  function updateDragButton() {
+    if (dragBtn) dragBtn.textContent = '드래그: ' + (dragEnabled ? '켜짐' : '꺼짐');
+  }
+  function makeDragButton() {
+    if (dragBtn || !document.body) return;
+    dragBtn = document.createElement('button');
+    dragBtn.id = 'ytt-drag-toggle';
+    dragBtn.title = '드래그(텍스트 선택) 허용 켜기/끄기';
+    Object.assign(dragBtn.style, {
+      position: 'fixed', left: '10px', bottom: '10px', zIndex: '2147483646',
+      padding: '6px 10px', fontSize: '12px', borderRadius: '16px',
+      border: '1px solid rgba(255,255,255,.35)', background: 'rgba(30,30,30,.72)',
+      color: '#fff', cursor: 'pointer', opacity: '.55',
+    });
+    dragBtn.addEventListener('mouseenter', () => { dragBtn.style.opacity = '1'; });
+    dragBtn.addEventListener('mouseleave', () => { dragBtn.style.opacity = '.55'; });
+    dragBtn.addEventListener('click', (e) => { e.stopPropagation(); setDragEnabled(!dragEnabled); });
+    document.body.appendChild(dragBtn);
+    updateDragButton();
+  }
+  if (document.body) makeDragButton();
+  else document.addEventListener('DOMContentLoaded', makeDragButton);
+  function allowNativeDrag(e) {
+    if (dragEnabled) e.stopImmediatePropagation();
+  }
+  window.addEventListener('selectstart', allowNativeDrag, true);
+  window.addEventListener('dragstart', allowNativeDrag, true);
+  chrome.storage?.local?.get(['yttDragEnabled'], (v) => {
+    if (v && v.yttDragEnabled === false) dragEnabled = false;
+    if (dragEnabled) (document.head || document.documentElement).appendChild(dragStyle);
+  });
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg && msg.type === 'yttSetDragEnabled') { setDragEnabled(msg.enabled); sendResponse({ ok: true, enabled: dragEnabled }); return true; }
+    if (msg && msg.type === 'yttGetDragEnabled') { sendResponse({ enabled: dragEnabled }); return true; }
+  });
+
+  // ---- page image scan (used by the downloader page, works on every page) ----
+  function collectImages() {
+    const seen = new Set();
+    const out = [];
+    const add = (url, w, h) => {
+      if (!url || seen.has(url) || out.length >= 1000) return;
+      if (/^(data:|blob:|about:)/i.test(url)) return;
+      seen.add(url);
+      out.push({ url, w: w || 0, h: h || 0 });
+    };
+    document.querySelectorAll('img').forEach(img => {
+      add(img.currentSrc || img.src, img.naturalWidth || img.clientWidth || 0, img.naturalHeight || img.clientHeight || 0);
+    });
+    document.querySelectorAll('[style*="background-image" i]').forEach(el => {
+      const m = /url\(["']?([^"')]+)["']?\)/.exec(el.getAttribute('style') || '');
+      if (m && /\.(png|jpe?g|webp|gif|avif|svg)(\?|#|$)/i.test(m[1])) add(m[1], 0, 0);
+    });
+    return { images: out };
+  }
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg && msg.type === 'yttGetImages') { sendResponse(collectImages()); return true; }
+  });
+
+  // Everything below is YouTube-only.
+  if (!/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) return;
+
+  // Inject the main-world bridge.
+  const s = document.createElement('script');
+  s.src = chrome.runtime.getURL('main.js');
+  s.onload = () => s.remove();
+  (document.head || document.documentElement).appendChild(s);
+
+  // ---- main-world bridge ----
+  let reqId = 0;
+  const pending = new Map();
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.source !== 'yt-ext-resp') return;
+    const fn = pending.get(d.id);
+    if (fn) { pending.delete(d.id); d.ok ? fn.resolve(d.data) : fn.reject(new Error(d.error || 'failed')); }
+  });
+  function callMain(action, extra) {
+    return new Promise((resolve, reject) => {
+      const id = ++reqId;
+      pending.set(id, { resolve, reject });
+      window.postMessage(Object.assign({ source: 'yt-ext-req', id, action }, extra || {}), '*');
+      setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error('timeout')); } }, 5000);
+    });
+  }
+
+  // ---- state ----
+  const SPEEDS = [1, 1.5, 2, 2.5, 3];
+  const ROTATIONS = [0, 90, 180, 270];
+  let speed = 1, shortsSpeed = 1.5, quality = 'auto', qualityFixed = false, rotation = 0;
+  let qualities = [{ label: 'auto', height: 0, text: '자동 (Auto)' }];
+  chrome.storage?.local?.get(['ytSpeed', 'ytShortsSpeed', 'ytQuality', 'ytQualityFixed', 'ytRotation'], (v) => {
+    if (chrome.runtime.lastError || !v) return;
+    speed = v.ytSpeed || 1; shortsSpeed = v.ytShortsSpeed || 1.5; quality = v.ytQuality || 'auto';
+    qualityFixed = !!v.ytQualityFixed; rotation = v.ytRotation || 0;
+    applyAll(); refreshButtons();
+  });
+  function save() {
+    chrome.storage?.local?.set({ ytSpeed: speed, ytShortsSpeed: shortsSpeed, ytQuality: quality, ytQualityFixed: qualityFixed, ytRotation: rotation });
+  }
+  function isShorts() { return location.pathname.startsWith('/shorts/'); }
+  // Shorts gets its own speed (default 1.5x); regular videos keep ytSpeed.
+  function effSpeed() { return isShorts() ? shortsSpeed : speed; }
+  function videoEl() {
+    // Shorts pages keep a hidden preload <video> before the visible one;
+    // always pick the visible (largest) element, never just the first.
+    const vs = [...document.querySelectorAll('video')];
+    if (!vs.length) return null;
+    const vis = vs.filter(v => v.offsetWidth > 0 && v.offsetHeight > 0);
+    if (vis.length) return vis.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+    return vs.find(v => !v.paused) || vs[0];
+  }
+
+  function setSpeed(v) {
+    const nv = Math.min(5, Math.max(0.1, Math.round(v * 10) / 10));
+    if (isShorts()) shortsSpeed = nv; else speed = nv;
+    const el = videoEl(); if (el) el.playbackRate = nv;
+    refreshButtons(); save();
+  }
+  function applySpeed() { const v = videoEl(); if (v) v.playbackRate = effSpeed(); }
+  function applyRotation() {
+    const v = videoEl(); if (!v) return;
+    // Keep the video's original box and only transform it. Rotating a
+    // wide (pw x ph) box 90° makes it ph wide x pw tall — taller than
+    // the player, so it gets clipped. Scale it down by the aspect ratio
+    // (min(pw/ph, ph/pw)) so the ROTATED frame fits entirely inside the
+    // player: whole picture visible, letterboxed, never cropped.
+    const side = (rotation === 90 || rotation === 270);
+    if (!side) {
+      v.style.transform = '';
+      v.style.transformOrigin = '';
+      return;
+    }
+    const host = v.closest('.html5-video-player') || v.parentElement;
+    const pw = host ? host.clientWidth : 0;
+    const ph = host ? host.clientHeight : 0;
+    if (!pw || !ph) return; // player not laid out yet; watchVideo retries
+    const s = Math.min(pw / ph, ph / pw);
+    v.style.transformOrigin = 'center center';
+    v.style.transform = 'rotate(' + rotation + 'deg) scale(' + s + ')';
+  }
+  // Player resizes (theater mode, window resize) change the swap target.
+  let rotResizeT = null;
+  window.addEventListener('resize', () => {
+    if (!rotation) return;
+    clearTimeout(rotResizeT);
+    rotResizeT = setTimeout(applyRotation, 150);
+  });
+  async function applyQuality() {
+    try { await callMain('setQuality', { quality }); } catch (e) { console.warn('[yt-tools] quality failed', e); }
+  }
+  function applyAll() { applySpeed(); applyRotation(); if (quality !== 'auto') applyQuality(); }
+
+  // Re-apply fixed quality while watching (YouTube resets it on ad / seek sometimes).
+  setInterval(() => { if (qualityFixed && quality !== 'auto' && videoEl()) applyQuality(); }, 3000);
+
+  // ---- shortcuts ----
+  // a: -0.1x   d: +0.1x   s: toggle 1x<->2x   g: +3s   z: -5s   x: +5s   q: rotate +90°
+  function seek(delta) {
+    const v = videoEl();
+    if (v) v.currentTime = Math.max(0, Math.min(v.duration || Infinity, v.currentTime + delta));
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    const k = (e.key || '').toLowerCase();
+    if (k === 'a') { e.preventDefault(); e.stopPropagation(); setSpeed(effSpeed() - 0.1); }
+    else if (k === 'd') { e.preventDefault(); e.stopPropagation(); setSpeed(effSpeed() + 0.1); }
+    else if (k === 's') { e.preventDefault(); e.stopPropagation(); setSpeed(Math.abs(effSpeed() - 1) < 0.001 ? (isShorts() ? 1.5 : 2) : 1); }
+    else if (k === 'g') { e.preventDefault(); e.stopPropagation(); seek(3); }
+    else if (k === 'z') { e.preventDefault(); e.stopPropagation(); seek(-5); }
+    else if (k === 'x') { e.preventDefault(); e.stopPropagation(); seek(5); }
+    else if (k === 'q') { e.preventDefault(); e.stopPropagation(); rotation = (rotation + 90) % 360; applyRotation(); refreshButtons(); save(); }
+  }, true);
+
+  // ---- player-controls buttons + popups ----
+  let popup = null, popupKind = null;
+
+  function fmtSpeed(v) { return (Math.round(v * 100) / 100).toString().replace(/\.0$/, '') + '×'; }
+  function qualityText() {
+    const q = qualities.find(q => q.label === quality);
+    return q ? q.text : '자동 (Auto)';
+  }
+
+  function refreshButtons() {
+    document.querySelectorAll('.ytt-btn').forEach(b => {
+      if (b.dataset.kind === 'speed') b.innerHTML = '⚡ <span>' + fmtSpeed(effSpeed()) + '</span>';
+      if (b.dataset.kind === 'quality') b.innerHTML = '📺 <span>' + qualityText() + '</span>';
+      if (b.dataset.kind === 'rotation') b.innerHTML = '🔄 <span>' + (rotation ? rotation + '°' : '0°') + '</span>';
+    });
+    if (popup) renderPopup(popupKind);
+  }
+
+  function ensureControls() {
+    try {
+      const bar = document.querySelector('.ytp-right-controls');
+      if (!bar || bar.querySelector('.ytt-btn')) return;
+      const mk = (kind, title) => {
+        const b = document.createElement('button');
+        b.className = 'ytt-btn ytp-button';
+        b.dataset.kind = kind;
+        b.title = title;
+        b.addEventListener('click', (e) => { e.stopPropagation(); togglePopup(kind, b); });
+        return b;
+      };
+      const speedBtn = mk('speed', '배속 (A: -0.1, D: +0.1, S: 1×)');
+      const qualityBtn = mk('quality', '해상도');
+      const rotBtn = mk('rotation', '회전 (Q: 시계방향 90°)');
+      const anchor = bar.querySelector('.ytp-settings-button');
+      // Insert into the anchor's real parent, and never throw if the
+      // controls re-render mid-flight: fall back to appending.
+      const parent = (anchor && anchor.parentElement && anchor.parentElement.contains(anchor))
+        ? anchor.parentElement : bar;
+      const ref = parent.contains(anchor) ? anchor : null;
+      // Element.before() never throws NotFoundError: if the anchor was
+      // re-rendered away mid-flight it is simply a no-op.
+      for (const b of [speedBtn, qualityBtn, rotBtn]) {
+        try {
+          if (ref && ref.parentNode === parent) ref.before(b);
+          else parent.appendChild(b);
+        } catch (e) { try { parent.appendChild(b); } catch (e2) { /* give up quietly */ } }
+      }
+      refreshButtons();
+    } catch (e) { console.warn('[yt-tools] ensureControls failed', e); }
+  }
+
+  function closePopup() {
+    if (popup) { popup.remove(); popup = null; popupKind = null; }
+  }
+
+  function togglePopup(kind, btn) {
+    const wasOpen = popupKind === kind;
+    // Always drop any existing popup first (including other kinds);
+    // otherwise the old one stays orphaned in the DOM forever.
+    closePopup();
+    if (wasOpen) return;
+    const player = document.querySelector('.html5-video-player') || document.body;
+    popup = document.createElement('div');
+    popup.className = 'ytt-popup';
+    popupKind = kind;
+    player.appendChild(popup);
+    // Position above the clicked button, inside the player.
+    const pr = player.getBoundingClientRect(), br = btn.getBoundingClientRect();
+    popup.style.left = Math.max(4, br.left - pr.left) + 'px';
+    popup.style.bottom = (pr.bottom - br.top + 8) + 'px';
+    renderPopup(kind);
+  }
+
+  function popupItem(label, active, onClick, hint) {
+    const d = document.createElement('div');
+    d.className = 'ytt-item' + (active ? ' active' : '');
+    d.innerHTML = '<span>' + label + (hint ? ' <em>' + hint + '</em>' : '') + '</span>' +
+      '<span class="ytt-check">' + (active ? '✓' : '') + '</span>';
+    d.addEventListener('click', () => { onClick(); closePopup(); });
+    return d;
+  }
+
+  function renderPopup(kind) {
+    if (!popup) return;
+    popup.innerHTML = '';
+    if (kind === 'speed') {
+      for (const v of SPEEDS) popup.appendChild(popupItem(fmtSpeed(v), Math.abs(effSpeed() - v) < 0.001, () => setSpeed(v)));
+      popup.appendChild(popupItem('현재 ' + fmtSpeed(effSpeed()), false, () => {}, 'A: -0.1 / D: +0.1'));
+    } else if (kind === 'quality') {
+      for (const q of qualities) {
+        popup.appendChild(popupItem(q.text, q.label === quality, () => { quality = q.label; applyQuality(); refreshButtons(); save(); }));
+      }
+      popup.appendChild(popupItem('🔒 고정', qualityFixed, () => { qualityFixed = !qualityFixed; refreshButtons(); save(); }));
+    } else if (kind === 'rotation') {
+      for (const d of ROTATIONS) {
+        popup.appendChild(popupItem(d + '°', d === rotation, () => { rotation = d; applyRotation(); refreshButtons(); save(); }));
+      }
+    }
+  }
+
+  // Close on any outside press. Capture phase: YouTube's player stops
+  // propagation on its own mousedown handlers, so a bubble-phase listener
+  // on document never sees clicks inside the player.
+  function onOutsidePress(e) {
+    if (!popup) return;
+    if (!e.target.closest('.ytt-popup') && !e.target.closest('.ytt-btn')) {
+      closePopup();
+      // Belt and suspenders: never leave a stray popup behind.
+      document.querySelectorAll('.ytt-popup').forEach(el => el.remove());
+    }
+  }
+  window.addEventListener('mousedown', onOutsidePress, true);
+  window.addEventListener('pointerdown', onOutsidePress, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopup(); });
+
+  // ---- force YouTube's own "특수효과" setting OFF, always ----
+  // It's a menuitemcheckbox in YouTube's settings (gear) menu with no public
+  // API, so watch the DOM: whenever it shows checked, click it back off.
+  let fxGuard = false;
+  function forceSpecialEffectsOff() {
+    const item = document.querySelector('.ytp-menuitem[aria-label="특수효과"]');
+    if (!item || item.getAttribute('aria-checked') !== 'true' || fxGuard) return;
+    fxGuard = true;
+    try { item.click(); } catch (e) { /* ignore */ }
+    setTimeout(() => { fxGuard = false; }, 300);
+  }
+  new MutationObserver(forceSpecialEffectsOff).observe(
+    document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-checked'] });
+  forceSpecialEffectsOff();
+
+  // ---- quality list ----
+  let infoRetry = null;
+  async function refreshInfo() {
+    try {
+      const info = await callMain('getInfo');
+      if (infoRetry) { clearInterval(infoRetry); infoRetry = null; }
+      if (info.qualities && info.qualities.length) { qualities = info.qualities; refreshButtons(); }
+    } catch (e) {
+      if (!infoRetry) {
+        let tries = 0;
+        infoRetry = setInterval(() => {
+          if (++tries > 15) { clearInterval(infoRetry); infoRetry = null; return; }
+          callMain('getInfo').then((info) => {
+            clearInterval(infoRetry); infoRetry = null;
+            if (info.qualities && info.qualities.length) { qualities = info.qualities; refreshButtons(); }
+          }).catch(() => {});
+        }, 1000);
+      }
+    }
+  }
+
+  // ---- Shorts: small current-speed badge at the bottom of the player ----
+  // The Shorts player has no right-controls bar, so show the live
+  // playbackRate as a tiny pill inside #shorts-player instead.
+  let shortsBadge = null, shortsBadgeHost = null;
+  function updateShortsBadge() {
+    if (!location.pathname.startsWith('/shorts/')) {
+      if (shortsBadge) { shortsBadge.remove(); shortsBadge = null; shortsBadgeHost = null; }
+      return;
+    }
+    const host = document.querySelector('#shorts-player');
+    if (!host) return;
+    if (!shortsBadge || shortsBadgeHost !== host) {
+      if (shortsBadge) shortsBadge.remove();
+      shortsBadge = document.createElement('div');
+      shortsBadge.id = 'ytt-shorts-speed';
+      Object.assign(shortsBadge.style, {
+        position: 'absolute', left: '10px', bottom: '10px', zIndex: '1000',
+        padding: '3px 9px', fontSize: '12px', fontWeight: '600', lineHeight: '1.4',
+        borderRadius: '999px', background: 'rgba(0,0,0,.55)', color: '#fff',
+        pointerEvents: 'none', fontFamily: 'Roboto, Arial, sans-serif',
+      });
+      host.appendChild(shortsBadge);
+      shortsBadgeHost = host;
+    }
+    const v = videoEl();
+    if (v) {
+      const text = '⚡ ' + fmtSpeed(v.playbackRate);
+      if (shortsBadge.textContent !== text) shortsBadge.textContent = text;
+    }
+  }
+  setInterval(updateShortsBadge, 500);
+
+  // ---- video lifecycle (SPA navigation replaces the <video> element) ----
+  let lastVideo = null;
+  function watchVideo() {
+    ensureControls();
+    const v = videoEl();
+    if (v && v !== lastVideo) {
+      lastVideo = v;
+      applySpeed(); applyRotation();
+      if (quality !== 'auto') applyQuality();
+      refreshInfo();
+    }
+  }
+  new MutationObserver(watchVideo).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('yt-navigate-finish', () => { lastVideo = null; watchVideo(); });
+  window.addEventListener('load', watchVideo);
+  if (document.readyState === 'complete') watchVideo();
+  else { const t = setInterval(() => { if (videoEl()) { watchVideo(); clearInterval(t); } }, 500); }
+})();

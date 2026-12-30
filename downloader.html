@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>이미지 다운로더 — REVISION 스타일</title>
+<link rel="stylesheet" href="downloader.css">
+</head>
+<body>
+  <header>
+    <div class="title">
+      <h1>🖼️ 이미지 다운로더</h1>
+      <p id="sourceLine">페이지 이미지를 찾는 중…</p>
+    </div>
+    <div class="actions">
+      <button id="dragToggle" title="드래그(텍스트 선택) 허용 켜기/끄기">드래그 허용: 켜짐</button>
+      <button id="rescan" title="현재 페이지 다시 스캔">↻ 다시 스캔</button>
+      <button id="selectAll">전체 선택</button>
+      <button id="selectNone">선택 해제</button>
+      <button id="downloadSelected" class="primary" disabled>선택 다운로드</button>
+      <button id="downloadZip" class="primary" disabled>ZIP 다운로드</button>
+    </div>
+  </header>
+
+  <section class="filters">
+    <div class="group">
+      <label>최소 너비 <input id="minW" type="number" min="0" value="0" step="10"> px</label>
+      <input id="minWRange" type="range" min="0" max="2000" step="10" value="0">
+    </div>
+    <div class="group">
+      <label>최소 높이 <input id="minH" type="number" min="0" value="0" step="10"> px</label>
+      <input id="minHRange" type="range" min="0" max="2000" step="10" value="0">
+    </div>
+    <div class="group formats">
+      <span>포맷</span>
+      <label><input type="checkbox" class="fmt" value="jpg" checked> JPG</label>
+      <label><input type="checkbox" class="fmt" value="png" checked> PNG</label>
+      <label><input type="checkbox" class="fmt" value="webp" checked> WebP</label>
+      <label><input type="checkbox" class="fmt" value="gif" checked> GIF</label>
+      <label><input type="checkbox" class="fmt" value="avif" checked> AVIF</label>
+      <label><input type="checkbox" class="fmt" value="svg" checked> SVG</label>
+      <label><input type="checkbox" class="fmt" value="other" checked> 기타</label>
+    </div>
+    <div class="group">
+      <label>정렬
+        <select id="sort">
+          <option value="order">페이지 순서</option>
+          <option value="area">크기(넓이) 내림차순</option>
+          <option value="width">너비 내림차순</option>
+          <option value="height">높이 내림차순</option>
+        </select>
+      </label>
+    </div>
+    <div class="group">
+      <label>해상도 버전
+        <select id="dedupe">
+          <option value="all">모두 표시</option>
+          <option value="highest">가장 큰 것만</option>
+        </select>
+      </label>
+    </div>
+    <div class="group">
+      <label>변환
+        <select id="convert">
+          <option value="none">원본 그대로</option>
+          <option value="jpg">JPG로 변환</option>
+          <option value="png">PNG로 변환</option>
+        </select>
+      </label>
+      <label>품질 <input id="quality" type="number" min="10" max="100" value="90" step="5"> %</label>
+    </div>
+  </section>
+
+  <p id="status"></p>
+  <main id="grid"></main>
+  <div id="empty" hidden>조건에 맞는 이미지가 없습니다.</div>
+
+  <div id="viewer" hidden>
+    <div class="viewer-bar">
+      <span id="viewerInfo"></span>
+      <button id="zoomOut">−</button>
+      <button id="zoomIn">+</button>
+      <button id="zoomReset">100%</button>
+      <button id="copyImage">복사</button>
+      <button id="viewerPrev">← 이전</button>
+      <button id="viewerNext">다음 →</button>
+      <button id="viewerClose">닫기 ✕</button>
+    </div>
+    <div id="viewerStage"><img id="viewerImg" alt=""></div>
+  </div>
+
+  <script src="downloader.js"></script>
+</body>
+</html>

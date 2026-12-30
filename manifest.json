@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "all-in-one",
+  "version": "1.0.40",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQEAqBKczkcMFZ0MJKsaKTiimRvh/EedUzgGDVoALANbyUHmFUPxeZMd2mzRTSwChyTA0TfnGqLU8GdNGuEaxFvJh6vjIb8fU+aGLMOD0WwKKICKgCLg4LH4HWbVbs34gD4rKd5/LtiEBqr9K6GOt4FwIA10zUUUo6SYy+XrQl6TuAyad3WmUYezsH2TWEasvFjcc8OOflIPPnNdQa1H6WHaiQ/DzatVVbrIgARIAxmrclxcIf7bRBw/h3nqswJFwfOE4ZcuDI8YrCEGAiHMCpxZmmk2JWSntoMR/dLeNrJZCQ5GQ8BfWrCgMS9sKL+JGPMgUihDEOcBiBBmjLSd467e/QIDAQAB",
+  "description": "YouTube 재생배속, 해상도 고정·변경, 영상 회전 + 페이지 이미지 다운로드",
+  "permissions": ["storage", "downloads", "tabs", "contextMenus"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "이미지 다운로더 열기",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "js": ["content.js"],
+      "css": ["panel.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["main.js"], "matches": ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"] }
+  ]
+}

@@ -1,0 +1,44 @@
+/* Buttons injected into .ytp-right-controls */
+.ytt-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #fff !important;
+  opacity: .9;
+  font-size: 14px !important;
+  font-family: Arial, sans-serif;
+  min-width: 56px !important;
+  padding: 0 12px !important;
+  white-space: nowrap;
+}
+.ytt-btn:hover { opacity: 1; color: #ffcc00 !important; }
+.ytt-btn span { font-size: 14px; }
+
+/* Popup above the clicked button, inside the player */
+.ytt-popup {
+  position: absolute;
+  z-index: 60;
+  min-width: 180px;
+  background: rgba(20, 20, 20, .96);
+  color: #eee;
+  border: 1px solid #555;
+  border-radius: 8px;
+  padding: 6px;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, .55);
+}
+.ytt-popup .ytt-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 7px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.ytt-popup .ytt-item:hover { background: rgba(255, 255, 255, .1); }
+.ytt-popup .ytt-item.active { color: #ffcc00; font-weight: bold; }
+.ytt-popup .ytt-item em { color: #999; font-style: normal; font-size: 11px; }
+.ytt-popup .ytt-check { width: 16px; text-align: right; }

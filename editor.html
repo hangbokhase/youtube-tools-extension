@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>이미지 편집기</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <aside class="tools">
+    <h1>🖼️ 이미지 편집기</h1>
+    <div class="tabs">
+      <button data-tab="adjust" class="active">색상 조절</button>
+      <button data-tab="crop">자르기</button>
+      <button data-tab="bg">배경 제거</button>
+      <button data-tab="eraser">지우개</button>
+    </div>
+
+    <div class="panel" id="panel-adjust">
+      <label>밝기 <span id="v-brightness"></span></label>
+      <input type="range" id="brightness" min="-100" max="100" value="0">
+      <label>대비 <span id="v-contrast"></span></label>
+      <input type="range" id="contrast" min="-100" max="100" value="0">
+      <label>채도 <span id="v-saturate"></span></label>
+      <input type="range" id="saturate" min="-100" max="200" value="0">
+      <label>색상조절 <span id="v-hue"></span></label>
+      <input type="range" id="hue" min="-180" max="180" value="0">
+      <label>흑백 <span id="v-grayscale"></span></label>
+      <input type="range" id="grayscale" min="0" max="100" value="0">
+      <label class="check"><input type="checkbox" id="invert"> 색상 반전</label>
+      <button id="resetAdjust">초기화</button>
+    </div>
+
+    <div class="panel" id="panel-crop" hidden>
+      <p class="hint">캔버스 위에서 드래그하면 자를 영역을 선택합니다.</p>
+      <label>비율
+        <select id="ratio">
+          <option value="free">자유</option>
+          <option value="1">1 : 1</option>
+          <option value="4/3">4 : 3</option>
+          <option value="16/9">16 : 9</option>
+          <option value="9/16">9 : 16</option>
+        </select>
+      </label>
+      <button id="applyCrop" class="primary">자르기 적용</button>
+      <button id="resetCrop">자르기 초기화</button>
+    </div>
+
+    <div class="panel" id="panel-bg" hidden>
+      <p class="hint">AI 모델로 사람·물체를 구분해 배경을 지웁니다 (클라우드, 고품질). 또는 로컬 방식으로 단색 배경을 빠르게 지웁니다.</p>
+      <label>방식
+        <select id="bgMode">
+          <option value="ai">AI (로컬 모델, 고품질)</option>
+          <option value="local">로컬 (빠른, 단색 배경용)</option>
+        </select>
+      </label>
+      <div id="aiSettings">
+        <p class="hint">AI 모델이 이 PC에서 직접 실행됩니다 (API 키 불필요, 처음 실행 시 모델 로딩에 수 초 걸립니다).</p>
+        <button id="removeBgAi" class="primary">AI로 배경 제거</button>
+      </div>
+      <div id="localSettings" hidden>
+        <label>유사도(허용 오차) <span id="v-tolerance"></span></label>
+        <input type="range" id="tolerance" min="10" max="150" value="40">
+        <button id="removeBg" class="primary">배경 제거</button>
+      </div>
+      <button id="resetBg">배경 복원</button>
+    </div>
+
+    <div class="panel" id="panel-eraser" hidden>
+      <p class="hint">AI 배경 제거 후 남은 잔여물을 직접 지웁니다. 캔버스에서 드래그하면 해당 부분이 투명해집니다 (되돌릴 수 없으니 신중히).</p>
+      <label>브러시 크기 <span id="v-eraserSize"></span></label>
+      <input type="range" id="eraserSize" min="2" max="80" value="20">
+      <p class="hint">지운 부분은 PNG 다운로드에 투명하게 저장되고, JPG는 흰색으로 채워집니다.</p>
+      <button id="undoErase">↩ 되돌리기 (Ctrl+Z)</button>
+    </div>
+
+    <div class="output">
+      <button id="downloadPng" class="primary">PNG 다운로드</button>
+      <button id="downloadJpg">JPG 다운로드</button>
+      <button id="copyImage">이미지 복사</button>
+    </div>
+  </aside>
+
+  <main class="stage-wrap">
+    <div class="stage" id="stage">
+      <canvas id="canvas"></canvas>
+      <div id="cropOverlay" hidden></div>
+    </div>
+    <p id="info"></p>
+    <div class="zoombar">
+      <button id="zoomOut">− 축소</button>
+      <span id="zoomLabel">100%</span>
+      <button id="zoomIn">확대 +</button>
+      <button id="zoomFit">화면에 맞춤</button>
+    </div>
+  </main>
+  <div id="brushRing" hidden></div>
+  <script src="editor-ai.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>
