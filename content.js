@@ -229,22 +229,27 @@
   function applyRotation() {
     const v = videoEl(); if (!v) return;
     observeRotation(v);
-    // Keep the video's original box and only transform it. Rotating a
-    // wide (pw x ph) box 90° makes it ph wide x pw tall — taller than
-    // the player, so it gets clipped. Scale it down by the aspect ratio
-    // (min(pw/ph, ph/pw)) so the ROTATED frame fits entirely inside the
-    // player: whole picture visible, letterboxed, never cropped.
     const side = (rotation === 90 || rotation === 270);
     if (!rotation) {
       v.style.transform = '';
       v.style.transformOrigin = '';
       return;
     }
+    // Fit the ROTATED video box inside the player, as large as possible
+    // (contain, never cropped). After a 90/270° turn the footprint is
+    // vh wide x vw tall, so scale by min(pw/vh, ph/vw) using the video's
+    // own layout size (offsetWidth/Height, unaffected by the transform).
+    // The old min(pw/ph, ph/pw) assumed the video fills the player; on
+    // Shorts the video is only height-fitted (e.g. 607x1080 inside a
+    // 1920x1080 fullscreen player), so it shrank the rotated frame to
+    // ~1/3 of the screen. With the video's own size, the same formula
+    // gives 1.78x there and fills the screen exactly.
     const host = v.closest('.html5-video-player') || v.parentElement;
     const pw = host ? host.clientWidth : 0;
     const ph = host ? host.clientHeight : 0;
-    if (side && (!pw || !ph)) return; // player not laid out yet; watchVideo retries
-    const s = side ? Math.min(pw / ph, ph / pw) : 1; // 180° needs no shrink
+    const vw = v.offsetWidth, vh = v.offsetHeight;
+    if (side && (!pw || !ph || !vw || !vh)) return; // not laid out yet; watchVideo retries
+    const s = side ? Math.min(pw / vh, ph / vw) : 1; // 180° needs no shrink
     v.style.transformOrigin = 'center center';
     v.style.transform = 'rotate(' + rotation + 'deg) scale(' + s + ')';
   }
