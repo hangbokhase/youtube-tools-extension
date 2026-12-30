@@ -453,6 +453,118 @@
     }
   }
 
+  // ---- Shorts: always-visible playback controls ----
+  // The bottom control bar (.player-controls: scrubber + play/pause /
+  // volume / fullscreen) is faded to opacity:0 by YouTube whenever the
+  // mouse leaves the video. Force it visible with !important CSS (beats
+  // the inline opacity YouTube sets). Re-checked on the badge interval
+  // so watch -> Shorts SPA navigation picks it up too.
+  function ensureShortsControlsStyle() {
+    if (!location.pathname.startsWith('/shorts/')) return;
+    if (document.getElementById('ytt-shorts-controls-always')) return;
+    const st = document.createElement('style');
+    st.id = 'ytt-shorts-controls-always';
+    st.textContent =
+      'ytd-reel-video-renderer .player-controls, ' +
+      'ytd-shorts-player-controls .player-controls { ' +
+      'opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; } ' +
+      'ytd-reel-video-renderer #scrubber { opacity: 1 !important; visibility: visible !important; }';
+    (document.head || document.documentElement).appendChild(st);
+  }
+  ensureShortsControlsStyle();
+
+  // ---- Shorts: double-click = fullscreen toggle ----
+  // Capture phase so YouTube's own dblclick (like/heart burst) does not
+  // fire. Skip when the double-click lands on a real button/link.
+  document.addEventListener('dblclick', (e) => {
+    if (!location.pathname.startsWith('/shorts/')) return;
+    if (e.target.closest && e.target.closest('button, a, input, [role="button"]')) return;
+    if (!e.target.closest || !e.target.closest('#shorts-player, ytd-reel-video-renderer')) return;
+    e.preventDefault(); e.stopPropagation();
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else {
+      // Fullscreen #shorts-player itself: YouTube sizes the <video>
+      // inline for this element, so it paints correctly. The native
+      // control bar lives outside it, so buildShortsFsBar() draws a
+      // replacement bar inside the fullscreen element.
+      const target = document.querySelector('#shorts-player') || document.querySelector('video');
+      if (target) reqFs(target).catch(() => {});
+    }
+  }, true);
+
+  // ---- Shorts: replacement control bar while #shorts-player is fullscreen ----
+  // .player-controls / #scrubber are outside #shorts-player, so they are
+  // hidden behind the fullscreen video. Draw our own bottom bar inside
+  // the fullscreen element: play/pause, seekable progress, time, exit.
+  let shortsFsBar = null, shortsFsTimer = null;
+  function fmtShortsTime(s) {
+    if (!isFinite(s)) return '0:00';
+    const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+    return m + ':' + String(sec).padStart(2, '0');
+  }
+  function updateShortsFsBar() {
+    if (!shortsFsBar || !document.contains(shortsFsBar)) return;
+    const v = shortsFsBar._video; if (!v) return;
+    const fill = shortsFsBar.querySelector('.ytt-fs-fill');
+    const time = shortsFsBar.querySelector('.ytt-fs-time');
+    const playBtn = shortsFsBar.querySelector('.ytt-fs-play');
+    if (v.duration > 0) fill.style.width = (v.currentTime / v.duration * 100) + '%';
+    time.textContent = fmtShortsTime(v.currentTime) + ' / ' + fmtShortsTime(v.duration);
+    playBtn.textContent = v.paused ? '▶' : '⏸';
+  }
+  function buildShortsFsBar() {
+    const host = document.querySelector('#shorts-player'); if (!host) return;
+    const v = host.querySelector('video'); if (!v) return;
+    if (shortsFsBar && document.contains(shortsFsBar) && shortsFsBar._video === v) return;
+    if (shortsFsBar) shortsFsBar.remove();
+    const bar = document.createElement('div');
+    bar.id = 'ytt-shorts-fs-bar';
+    Object.assign(bar.style, {
+      position: 'absolute', left: '0', right: '0', bottom: '0', zIndex: '2147483647',
+      display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 16px 10px',
+      background: 'linear-gradient(to top, rgba(0,0,0,.75), rgba(0,0,0,0))',
+      color: '#fff', font: '14px/1.4 system-ui, sans-serif', cursor: 'default',
+    });
+    bar.innerHTML =
+      '<button class="ytt-fs-play" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer;padding:4px 6px">▶</button>' +
+      '<div class="ytt-fs-track" style="flex:1;height:14px;display:flex;align-items:center;cursor:pointer">' +
+      '<div style="width:100%;height:4px;background:rgba(255,255,255,.35);border-radius:2px;overflow:hidden">' +
+      '<div class="ytt-fs-fill" style="height:100%;width:0;background:#f00"></div></div></div>' +
+      '<span class="ytt-fs-time" style="white-space:nowrap"></span>' +
+      '<button class="ytt-fs-exit" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer;padding:4px 6px">⛶</button>';
+    bar._video = v;
+    bar.querySelector('.ytt-fs-play').addEventListener('click', (e) => {
+      e.stopPropagation();
+      v.paused ? v.play().catch(() => {}) : v.pause();
+    });
+    bar.querySelector('.ytt-fs-track').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      if (v.duration > 0) v.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * v.duration;
+    });
+    bar.querySelector('.ytt-fs-exit').addEventListener('click', (e) => {
+      e.stopPropagation();
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    });
+    host.appendChild(bar);
+    shortsFsBar = bar;
+    updateShortsFsBar();
+  }
+  function teardownShortsFsBar() {
+    if (shortsFsTimer) { clearInterval(shortsFsTimer); shortsFsTimer = null; }
+    if (shortsFsBar) { shortsFsBar.remove(); shortsFsBar = null; }
+  }
+  function onShortsFsChange() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl && fsEl.id === 'shorts-player') {
+      buildShortsFsBar();
+      if (!shortsFsTimer) shortsFsTimer = setInterval(updateShortsFsBar, 250);
+    } else teardownShortsFsBar();
+  }
+  document.addEventListener('fullscreenchange', onShortsFsChange);
+  document.addEventListener('webkitfullscreenchange', onShortsFsChange);
+
   // ---- Shorts: small current-speed badge at the bottom of the player ----
   // The Shorts player has no right-controls bar, so show the live
   // playbackRate as a tiny pill inside #shorts-player instead.
@@ -483,7 +595,11 @@
       if (shortsBadge.textContent !== text) shortsBadge.textContent = text;
     }
   }
-  setInterval(updateShortsBadge, 500);
+  setInterval(() => {
+    ensureShortsControlsStyle(); updateShortsBadge();
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl && fsEl.id === 'shorts-player' && (!shortsFsBar || !document.contains(shortsFsBar) || shortsFsBar._video !== fsEl.querySelector('video'))) buildShortsFsBar();
+  }, 500);
 
   // ---- video lifecycle (SPA navigation replaces the <video> element) ----
   let lastVideo = null;
