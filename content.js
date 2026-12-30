@@ -82,8 +82,75 @@
     if (msg && msg.type === 'yttGetImages') { sendResponse(collectImages()); return true; }
   });
 
+  // ---- F = fullscreen for embedded YouTube / direct <video> on other sites ----
+  // YouTube's own F handling only fires when the player (inside a
+  // cross-origin iframe) has focus. Pressing F on the host page never
+  // reaches the iframe, and the early return below skipped non-YouTube
+  // hosts entirely. So handle F here, in capture phase, before any
+  // host-page handler: request fullscreen on the <iframe> itself
+  // (top-page DOM, so cross-origin is no problem) or on a direct <video>.
+  const isYtHost = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
+  function reqFs(el) {
+    try { if (el.requestFullscreen) return Promise.resolve(el.requestFullscreen()); } catch (e) { /* fall through */ }
+    try { if (el.webkitRequestFullscreen) return Promise.resolve(el.webkitRequestFullscreen()); } catch (e) { /* ignore */ }
+    return Promise.reject(new Error('fullscreen unsupported'));
+  }
+  function fsKeyOk(e) {
+    return (e.key || '').toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat;
+  }
+  function fsTargetOk(e) {
+    const t = e.target;
+    return !(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+  }
+  function isYtIframe(el) {
+    return el && el.tagName === 'IFRAME' && /youtube(-nocookie)?\.com\/(embed|v|watch)/.test(el.src || '');
+  }
+  if (!isYtHost) {
+    let lastYtIframe = null;
+    // Remember the iframe the user last interacted with, so F hits the
+    // right one when several embeds are on the page.
+    const markIframe = (e) => { const f = e.target && e.target.closest ? e.target.closest('iframe') : null; if (isYtIframe(f)) lastYtIframe = f; };
+    document.addEventListener('pointerdown', markIframe, true);
+    document.addEventListener('mouseover', markIframe, true);
+    document.addEventListener('focusin', markIframe, true);
+    const largestVisible = (els) => {
+      const vis = [...els].filter(el => el.offsetWidth > 0 && el.offsetHeight > 0);
+      return vis.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || null;
+    };
+    document.addEventListener('keydown', (e) => {
+      if (!fsKeyOk(e) || !fsTargetOk(e)) return;
+      const iframes = [...document.querySelectorAll('iframe')].filter(isYtIframe);
+      const target = (lastYtIframe && document.contains(lastYtIframe) && lastYtIframe.offsetWidth > 0 && lastYtIframe.offsetHeight > 0)
+        ? lastYtIframe : largestVisible(iframes) || largestVisible(document.querySelectorAll('video'));
+      if (!target) return; // no embed/video here: leave F alone
+      e.preventDefault(); e.stopPropagation();
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl && (fsEl === target || target.contains(fsEl) || fsEl.contains(target))) {
+        (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+        return;
+      }
+      if (target.tagName === 'IFRAME') {
+        try { target.allowFullscreen = true; } catch (err) { /* attribute already set / read-only */ }
+      }
+      reqFs(target).catch(() => { /* e.g. host page forbids allowfullscreen */ });
+    }, true);
+  } else if (location.pathname.startsWith('/embed/')) {
+    // Inside a YouTube embed iframe: the top-page handler never sees
+    // keys once the iframe has focus, so toggle the player here.
+    // Capture + stopPropagation suppresses any native double-toggle.
+    document.addEventListener('keydown', (e) => {
+      if (!fsKeyOk(e) || !fsTargetOk(e)) return;
+      const target = document.querySelector('.html5-video-player') || document.querySelector('video');
+      if (!target) return;
+      e.preventDefault(); e.stopPropagation();
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else reqFs(target).catch(() => {});
+    }, true);
+  }
+
   // Everything below is YouTube-only.
-  if (!/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) return;
+  if (!isYtHost) return;
 
   // Inject the main-world bridge.
   const s = document.createElement('script');
@@ -143,15 +210,32 @@
     refreshButtons(); save();
   }
   function applySpeed() { const v = videoEl(); if (v) v.playbackRate = effSpeed(); }
+  // Watch the current <video>'s style attribute directly. When YouTube
+  // wipes the inline transform on a fullscreen toggle, MutationObserver
+  // callbacks run as microtasks before the next paint, so re-applying
+  // here restores rotation without a visible un-rotated flash (unlike
+  // setTimeout/fullscreenchange, which paint first).
+  let rotObserver = null, rotObservedVideo = null;
+  function observeRotation(v) {
+    if (!v || rotObservedVideo === v) return;
+    if (rotObserver) rotObserver.disconnect();
+    rotObservedVideo = v;
+    rotObserver = new MutationObserver(() => {
+      if (!rotation) return;
+      if (!v.style.transform.includes('rotate(' + rotation + 'deg)')) applyRotation();
+    });
+    rotObserver.observe(v, { attributes: true, attributeFilter: ['style'] });
+  }
   function applyRotation() {
     const v = videoEl(); if (!v) return;
+    observeRotation(v);
     // Keep the video's original box and only transform it. Rotating a
     // wide (pw x ph) box 90° makes it ph wide x pw tall — taller than
     // the player, so it gets clipped. Scale it down by the aspect ratio
     // (min(pw/ph, ph/pw)) so the ROTATED frame fits entirely inside the
     // player: whole picture visible, letterboxed, never cropped.
     const side = (rotation === 90 || rotation === 270);
-    if (!side) {
+    if (!rotation) {
       v.style.transform = '';
       v.style.transformOrigin = '';
       return;
@@ -159,8 +243,8 @@
     const host = v.closest('.html5-video-player') || v.parentElement;
     const pw = host ? host.clientWidth : 0;
     const ph = host ? host.clientHeight : 0;
-    if (!pw || !ph) return; // player not laid out yet; watchVideo retries
-    const s = Math.min(pw / ph, ph / pw);
+    if (side && (!pw || !ph)) return; // player not laid out yet; watchVideo retries
+    const s = side ? Math.min(pw / ph, ph / pw) : 1; // 180° needs no shrink
     v.style.transformOrigin = 'center center';
     v.style.transform = 'rotate(' + rotation + 'deg) scale(' + s + ')';
   }
@@ -171,6 +255,25 @@
     clearTimeout(rotResizeT);
     rotResizeT = setTimeout(applyRotation, 150);
   });
+  // Toggling fullscreen makes YouTube reset the <video> element's inline
+  // styles (and re-layout the player), wiping the rotation transform even
+  // when the element itself is reused, so watchVideo never re-applies it.
+  // Re-apply once the new layout settles (immediate + delayed retries).
+  const onFsChange = () => {
+    if (!rotation) return;
+    applyRotation(); // synchronous: before the next paint
+    setTimeout(applyRotation, 50);  // recompute scale after layout settles
+    setTimeout(applyRotation, 250);
+  };
+  document.addEventListener('fullscreenchange', onFsChange);
+  document.addEventListener('webkitfullscreenchange', onFsChange);
+  // Watchdog: if YouTube strips the transform at any other moment
+  // (ad break, seek, player re-render), put it back.
+  setInterval(() => {
+    if (!rotation) return;
+    const v = videoEl(); if (!v) return;
+    if (!v.style.transform.includes('rotate(' + rotation + 'deg)')) applyRotation();
+  }, 500);
   async function applyQuality() {
     try { await callMain('setQuality', { quality }); } catch (e) { console.warn('[yt-tools] quality failed', e); }
   }
