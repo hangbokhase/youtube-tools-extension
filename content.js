@@ -292,6 +292,19 @@
     try { await callMain('setQuality', { quality }); } catch (e) { console.warn('[yt-tools] quality failed', e); }
   }
   function applyAll() { applySpeed(); applyRotation(); if (quality !== 'auto') applyQuality(); }
+  // Single entry point for every rotation change (Q key + popup).
+  // On Shorts, a sideways turn (90/270) only fills the narrow reel column
+  // in place, so enter fullscreen first; onFsChange then re-fits the
+  // rotated frame to the screen once the new layout settles.
+  function setRotation(d) {
+    rotation = ((d % 360) + 360) % 360;
+    applyRotation(); refreshButtons(); save();
+    if (isShorts() && (rotation === 90 || rotation === 270)
+        && !(document.fullscreenElement || document.webkitFullscreenElement)) {
+      const target = document.querySelector('#shorts-player') || videoEl();
+      if (target) reqFs(target).catch(() => { /* stay in-place if denied */ });
+    }
+  }
 
   // Re-apply fixed quality while watching (YouTube resets it on ad / seek sometimes).
   setInterval(() => { if (qualityFixed && quality !== 'auto' && videoEl()) applyQuality(); }, 3000);
@@ -324,7 +337,7 @@
     else if (k === 'g') { e.preventDefault(); e.stopPropagation(); seek(3); }
     else if (k === 'z') { e.preventDefault(); e.stopPropagation(); seek(-5); }
     else if (k === 'x') { e.preventDefault(); e.stopPropagation(); seek(5); }
-    else if (k === 'q') { e.preventDefault(); e.stopPropagation(); rotation = (rotation + 90) % 360; applyRotation(); refreshButtons(); save(); }
+    else if (k === 'q') { e.preventDefault(); e.stopPropagation(); setRotation(rotation + 90); }
   }, true);
 
   // ---- player-controls buttons + popups ----
@@ -422,7 +435,7 @@
       popup.appendChild(popupItem('🔒 고정', qualityFixed, () => { qualityFixed = !qualityFixed; refreshButtons(); save(); }));
     } else if (kind === 'rotation') {
       for (const d of ROTATIONS) {
-        popup.appendChild(popupItem(d + '°', d === rotation, () => { rotation = d; applyRotation(); refreshButtons(); save(); }));
+        popup.appendChild(popupItem(d + '°', d === rotation, () => setRotation(d)));
       }
     }
   }
