@@ -183,7 +183,10 @@
   let qualities = [{ label: 'auto', height: 0, text: '자동 (Auto)' }];
   chrome.storage?.local?.get(['ytSpeed', 'ytShortsSpeed', 'ytQuality', 'ytQualityFixed', 'ytRotation'], (v) => {
     if (chrome.runtime.lastError || !v) return;
-    speed = v.ytSpeed || 1; shortsSpeed = v.ytShortsSpeed || 1.5; quality = v.ytQuality || 'auto';
+    speed = v.ytSpeed || 1; quality = v.ytQuality || 'auto';
+    // Shorts speed is NOT restored: every Shorts open starts at 1.5x,
+    // even if the last session left it at another speed.
+    shortsSpeed = 1.5;
     qualityFixed = !!v.ytQualityFixed; rotation = v.ytRotation || 0;
     applyAll(); refreshButtons();
   });
@@ -210,6 +213,12 @@
     refreshButtons(); save();
   }
   function applySpeed() { const v = videoEl(); if (v) v.playbackRate = effSpeed(); }
+  // Shorts always starts at 1.5x on entry (SPA navigation included),
+  // regardless of the speed used on the previous Shorts.
+  function resetShortsSpeed() {
+    if (!isShorts()) return;
+    shortsSpeed = 1.5; applySpeed(); refreshButtons();
+  }
   // Watch the current <video>'s style attribute directly. When YouTube
   // wipes the inline transform on a fullscreen toggle, MutationObserver
   // callbacks run as microtasks before the next paint, so re-applying
@@ -298,6 +307,17 @@
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     const k = (e.key || '').toLowerCase();
+    if (k === ' ') {
+      // Shorts only: Space toggles play/pause instead of scrolling the
+      // feed. Skip when a real button/link has focus (native Space
+      // activation) and on key repeat (holding Space would flicker).
+      if (isShorts() && !e.repeat && !(t && (t.tagName === 'BUTTON' || t.tagName === 'A' || t.getAttribute?.('role') === 'button'))) {
+        e.preventDefault(); e.stopPropagation();
+        const v = videoEl();
+        if (v) v.paused ? v.play().catch(() => {}) : v.pause();
+      }
+      return;
+    }
     if (k === 'a') { e.preventDefault(); e.stopPropagation(); setSpeed(effSpeed() - 0.1); }
     else if (k === 'd') { e.preventDefault(); e.stopPropagation(); setSpeed(effSpeed() + 0.1); }
     else if (k === 's') { e.preventDefault(); e.stopPropagation(); setSpeed(Math.abs(effSpeed() - 1) < 0.001 ? (isShorts() ? 1.5 : 2) : 1); }
@@ -619,8 +639,8 @@
     }
   }
   new MutationObserver(watchVideo).observe(document.documentElement, { childList: true, subtree: true });
-  document.addEventListener('yt-navigate-finish', () => { lastVideo = null; watchVideo(); });
-  window.addEventListener('load', watchVideo);
+  document.addEventListener('yt-navigate-finish', () => { lastVideo = null; resetShortsSpeed(); watchVideo(); });
+  window.addEventListener('load', () => { resetShortsSpeed(); watchVideo(); });
   if (document.readyState === 'complete') watchVideo();
   else { const t = setInterval(() => { if (videoEl()) { watchVideo(); clearInterval(t); } }, 500); }
 })();

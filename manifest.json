@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "all-in-one",
-  "version": "1.0.47",
+  "version": "1.0.49",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQEAqBKczkcMFZ0MJKsaKTiimRvh/EedUzgGDVoALANbyUHmFUPxeZMd2mzRTSwChyTA0TfnGqLU8GdNGuEaxFvJh6vjIb8fU+aGLMOD0WwKKICKgCLg4LH4HWbVbs34gD4rKd5/LtiEBqr9K6GOt4FwIA10zUUUo6SYy+XrQl6TuAyad3WmUYezsH2TWEasvFjcc8OOflIPPnNdQa1H6WHaiQ/DzatVVbrIgARIAxmrclxcIf7bRBw/h3nqswJFwfOE4ZcuDI8YrCEGAiHMCpxZmmk2JWSntoMR/dLeNrJZCQ5GQ8BfWrCgMS9sKL+JGPMgUihDEOcBiBBmjLSd467e/QIDAQAB",
   "description": "YouTube 재생배속, 해상도 고정·변경, 영상 회전 + 페이지 이미지 다운로드",
   "permissions": ["storage", "downloads", "tabs", "contextMenus"],
