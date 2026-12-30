@@ -338,6 +338,17 @@
     else if (k === 'z') { e.preventDefault(); e.stopPropagation(); seek(-5); }
     else if (k === 'x') { e.preventDefault(); e.stopPropagation(); seek(5); }
     else if (k === 'q') { e.preventDefault(); e.stopPropagation(); setRotation(rotation + 90); }
+    else if (k === 'f' && isShorts()) {
+      // Shorts has no native F handling, so toggle #shorts-player
+      // fullscreen here (also the way out after Q auto-enters it).
+      e.preventDefault(); e.stopPropagation();
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else {
+        const target = document.querySelector('#shorts-player') || videoEl();
+        if (target) reqFs(target).catch(() => {});
+      }
+    }
   }, true);
 
   // ---- player-controls buttons + popups ----
