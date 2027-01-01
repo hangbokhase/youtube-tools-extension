@@ -529,6 +529,13 @@
   }
   function updateShortsFsBar() {
     if (!shortsFsBar || !document.contains(shortsFsBar)) return;
+    // Re-assert visibility every tick: in fullscreen YouTube hides the
+    // controls after idle and some fullscreen CSS/JS can fade arbitrary
+    // player children; the bar must stay visible (and hit-testable)
+    // whenever the mouse is over the player.
+    shortsFsBar.style.setProperty('opacity', '1', 'important');
+    shortsFsBar.style.setProperty('visibility', 'visible', 'important');
+    shortsFsBar.style.setProperty('pointer-events', 'auto', 'important');
     const v = shortsFsBar._video; if (!v) return;
     const fill = shortsFsBar.querySelector('.ytt-fs-fill');
     const time = shortsFsBar.querySelector('.ytt-fs-time');
@@ -550,6 +557,11 @@
       background: 'linear-gradient(to top, rgba(0,0,0,.75), rgba(0,0,0,0))',
       color: '#fff', font: '14px/1.4 system-ui, sans-serif', cursor: 'default',
     });
+    // Inline !important beats any YouTube stylesheet rule (including its
+    // own !important hide-controls rules) that would fade the bar away.
+    bar.style.setProperty('opacity', '1', 'important');
+    bar.style.setProperty('visibility', 'visible', 'important');
+    bar.style.setProperty('pointer-events', 'auto', 'important');
     bar.innerHTML =
       '<button class="ytt-fs-play" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer;padding:4px 6px">▶</button>' +
       '<div class="ytt-fs-track" style="flex:1;height:14px;display:flex;align-items:center;cursor:pointer">' +
@@ -588,6 +600,16 @@
   }
   document.addEventListener('fullscreenchange', onShortsFsChange);
   document.addEventListener('webkitfullscreenchange', onShortsFsChange);
+  // Bring the bar straight back the moment the mouse moves, instead of
+  // waiting for the next 250ms update tick.
+  document.addEventListener('mousemove', () => {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl && fsEl.id === 'shorts-player' && shortsFsBar && document.contains(shortsFsBar)) {
+      shortsFsBar.style.setProperty('opacity', '1', 'important');
+      shortsFsBar.style.setProperty('visibility', 'visible', 'important');
+      shortsFsBar.style.setProperty('pointer-events', 'auto', 'important');
+    }
+  }, true);
 
   // ---- Shorts: small current-speed badge at the bottom of the player ----
   // The Shorts player has no right-controls bar, so show the live
